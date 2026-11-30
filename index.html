@@ -288,6 +288,9 @@
   .proj-grid > div > .proj-card{flex:1;min-width:0;}
   .proj-card .proj-note{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
   .proj-spacer{flex:1;}
+  .note-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;}
+  .note-acts{display:flex;gap:4px;flex-shrink:0;}
+  .note-acts .btn-sm{padding:2px 8px;font-size:12px;}
   .latest{border-left:3px solid var(--teal-2);background:#F8FAF7;border-radius:0 8px 8px 0;padding:8px 12px;margin-bottom:12px;}
   .latest.none{border-left-color:var(--line-2);}
   .latest-head{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--text-dim);font-weight:600;margin-bottom:4px;}
@@ -456,7 +459,7 @@ const CONFIG = {
   sharedFolderUrl: 'https://phbcommy-my.sharepoint.com/personal/athira_phb_com_my/Documents/PDD%20Portal',
   // Top Management sees the Dashboard only. Share ONLY the "_system" folder (inside PDD Portal) with them as
   // "Can view", copy that folder's link and paste it here. Leave empty if they have view access to the whole folder.
-  dashboardDataUrl: 'https://phbcommy-my.sharepoint.com/:f:/r/personal/athira_phb_com_my/Documents/PDD%20Portal/_system?d=w09620eca517146608da88618cf9d9a8c&csf=1&web=1&e=iSmgEB'
+  dashboardDataUrl: ''
 };
 Object.assign(CONFIG, window.PDD_CONFIG || {});
 
@@ -1198,7 +1201,8 @@ function projectForm(id){
 function addNote(id){
   const p = proj(id), hist = (p.notes||[]).slice().reverse();
   const extra = hist.length ? `<div class="section-label">Note history (${hist.length})</div><div class="history">${hist.map(n =>
-    `<div class="note"><div class="muted small">${esc(n.by)} · ${fmtDT(n.at)}</div>${esc(n.text)}</div>`).join('')}</div>` : '';
+    `<div class="note"><div class="note-top"><div class="muted small">${esc(n.by)} · ${fmtDT(n.at)}${n.editedAt ? ` · <i title="Edited by ${esc(n.editedBy || '')} on ${fmtDT(n.editedAt)}">edited</i>` : ''}</div>
+      ${can('admin') ? `<span class="note-acts"><button type="button" class="btn-sm" data-act="edit-note" data-id="${id}" data-at="${esc(n.at)}">Edit</button><button type="button" class="btn-sm red" data-act="del-note" data-id="${id}" data-at="${esc(n.at)}">Delete</button></span>` : ''}</div>${esc(n.text)}</div>`).join('')}</div>` : '';
   if (!can('edit')) { openForm({title:`Team notes — ${p.name}`, fields:[], extraHtml:extra || '<div class="muted">No notes yet.</div>', submitLabel:'Close', onSubmit:()=>{}}); return; }
   openForm({title:`Team Note / Status — ${p.name}`, extraHtml:extra, submitLabel:'Add Note',
     fields:[
@@ -1211,6 +1215,29 @@ function addNote(id){
       (x.notes = x.notes || []).push({at:new Date().toISOString(), by:ME.name, text:v.text});
       x.status = v.status; x.progress = clampPct(v.progress); x.updatedAt = new Date().toISOString();
     })});
+}
+/* Admin: edit or delete a team note (notes are identified by their time stamp) */
+function editNote(pid, at){
+  if (!guard('admin')) return;
+  const p = proj(pid), n = (p.notes || []).find(x => x.at === at); if (!n) return;
+  openForm({title:`Edit team note — ${p.name}`, submitLabel:'Save',
+    extraHtml:`<div class="muted small" style="margin-bottom:10px">Written by <b>${esc(n.by)}</b> on ${fmtDT(n.at)}. The note will show as “edited”.</div>`,
+    fields:[{key:'text', label:'Note', type:'textarea', value:n.text, required:true}],
+    onSubmit: async v => {
+      const ok = await save(`Edited a team note on ${p.name}`, D => {
+        const x = (D.projects.find(y => y.id === pid) || {}).notes || [], m = x.find(y => y.at === at); if (!m) return false;
+        m.text = v.text; m.editedAt = new Date().toISOString(); m.editedBy = ME.name; });
+      if (ok) setTimeout(() => addNote(pid), 0);
+      return ok;
+    }});
+}
+async function deleteNote(pid, at){
+  if (!guard('admin')) return;
+  const p = proj(pid), n = (p.notes || []).find(x => x.at === at); if (!n) return;
+  if (!confirm(`Delete this note by ${n.by}?\n\n“${n.text.slice(0, 120)}${n.text.length > 120 ? '…' : ''}”\n\nThis cannot be undone.`)) return;
+  const ok = await save(`Deleted a team note on ${p.name} (by ${n.by})`, D => {
+    const x = D.projects.find(y => y.id === pid); if (!x) return false; x.notes = (x.notes || []).filter(y => y.at !== at); });
+  if (ok) { toast('Note deleted.', 'ok'); addNote(pid); }
 }
 async function deleteProject(id){
   if (!guard('manage')) return;
@@ -1735,6 +1762,8 @@ const ACT = {
   'del-item': d => deleteItem(d),
   'toggle': d => { UI.open[d.key] = !UI.open[d.key]; render(); },
   'kpi-alert': kpiAlert,
+  'edit-note': d => { closeModal(); editNote(d.id, d.at); },
+  'del-note': d => deleteNote(d.id, d.at),
   'kpi-filter': d => { UI.kpiFilter = UI.kpiFilter === d.f ? 'all' : d.f; render(); },
   'export-kpi': exportKPI,
   'export-ipc': d => exportIPC(d.id),
