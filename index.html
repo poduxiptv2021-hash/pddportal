@@ -466,7 +466,9 @@ const PERMS = {
   'Member':   ['edit','upload'],
   'Top Mgmt': []
 };
-const FOLDER_CATS    = ['Correspondence In','Correspondence Out','Approvals & Permits','Contracts & Agreements','Drawings','Minutes of Meeting','Reports','Others'];
+const FOLDER_CATS    = ['Correspondence In','Correspondence Out','Interoffice Memo','Minutes of Meeting','Progress Report',
+                        'Letter of Award (LOA)','Variation Order (VO)','Extension of Time (EOT)','Contract Document','Final Account',
+                        'MEC Papers','MIC Papers','BIC Papers','BOD Papers','Other'];
 const PROJECT_STATUS = ['Not Started','In Progress','At Risk','On Hold','Completed'];
 const KPI_STATUS     = ['Not Started','In Progress','At Risk','Completed'];
 const IPC_STATUS     = ['Submitted','Under Review','Certified','Paid','Rejected'];
@@ -788,7 +790,7 @@ async function ensureProjectFolders(folder){
    3. APP STATE, ROLES, NAVIGATION
    ===================================================================== */
 let ME = null;
-const UI = { page:'dashboard', browsePath:null, searchQ:'', searchType:'all', searchScope:'all', content:null, reportTab:'monthly', open:{}, folderTab:{} };
+const UI = { filledCats:{}, page:'dashboard', browsePath:null, searchQ:'', searchType:'all', searchScope:'all', content:null, reportTab:'monthly', open:{}, folderTab:{} };
 const can = p => !!ME && (PERMS[ME.role] || []).includes(p);
 const proj = id => S.projects.find(p => p.id === id);
 const projName = id => (proj(id) || {}).name || '';
@@ -1594,6 +1596,11 @@ PAGES.folders = function(){
         else if (!st.item) body = `<div class="muted pad">The OneDrive folder for this project has not been created yet.
             ${can('upload') ? `<button class="btn-sm green" data-act="create-proj-folders" data-id="${p.id}">Create folders</button>` : ''}</div>`;
         else {
+          const missing = FOLDER_CATS.filter(c => !st.items.some(i => i.folder && i.name.toLowerCase() === c.toLowerCase()));
+          if (missing.length && can('upload') && !UI.filledCats[p.id]) {
+            UI.filledCats[p.id] = true;
+            Promise.all(missing.map(c => ensureFolder(`${path}/${c}`))).then(() => { invalidate(path); render(); }).catch(() => {});
+          }
           const cats = st.items.filter(i => i.folder).sort((a,b) => {
             const ia = FOLDER_CATS.indexOf(a.name), ib = FOLDER_CATS.indexOf(b.name);
             return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.name.localeCompare(b.name); });
