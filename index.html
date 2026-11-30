@@ -453,7 +453,10 @@ const CONFIG = {
   clientId: 'f34b14d9-b66a-4532-91aa-cc9ab55e9c0c',   // Entra → App registration → Application (client) ID
   // Address of the PDD Portal folder. If sign-in works but the folder can't be opened, replace this with the
   // folder's share link (OneDrive → right-click folder → Copy link → "People with existing access")
-  sharedFolderUrl: 'https://phbcommy-my.sharepoint.com/personal/athira_phb_com_my/Documents/PDD%20Portal'
+  sharedFolderUrl: 'https://phbcommy-my.sharepoint.com/personal/athira_phb_com_my/Documents/PDD%20Portal',
+  // Top Management sees the Dashboard only. Share ONLY the "_system" folder (inside PDD Portal) with them as
+  // "Can view", copy that folder's link and paste it here. Leave empty if they have view access to the whole folder.
+  dashboardDataUrl: ''
 };
 Object.assign(CONFIG, window.PDD_CONFIG || {});
 
@@ -639,8 +642,17 @@ async function graph(path, {method='GET', body, headers={}, raw=false} = {}){
 const encPath = p => p.split('/').filter(Boolean).map(encodeURIComponent).join('/');
 const jsonHdr = {'Content-Type':'application/json'};
 
+const shareIdOf = url => 'u!' + btoa(unescape(encodeURIComponent(url.trim()))).replace(/=+$/,'').replace(/\//g,'_').replace(/\+/g,'-');
+let DATA_ONLY = null;   // Top Mgmt: {sysId} when only the _system folder is shared with them
 async function initDrive(){
-  const shareId = 'u!' + btoa(unescape(encodeURIComponent(CONFIG.sharedFolderUrl.trim()))).replace(/=+$/,'').replace(/\//g,'_').replace(/\+/g,'-');
+  if (dashOnly() && (CONFIG.dashboardDataUrl || '').trim()) {
+    let sys;
+    try { sys = await graph(`/shares/${shareIdOf(CONFIG.dashboardDataUrl)}/driveItem`); }
+    catch(e) { if (e.status === 403 || e.status === 404) throw new Error('The dashboard data has not been shared with your account. Please contact the PDD Admin.'); throw e; }
+    DRIVE = sys.parentReference.driveId; DATA_ONLY = {sysId: sys.id};
+    return;
+  }
+  const shareId = shareIdOf(CONFIG.sharedFolderUrl);
   let root;
   try { root = await graph(`/shares/${shareId}/driveItem`); }
   catch(e) {
@@ -734,7 +746,7 @@ function migrateKPI(X){
 }
 async function loadData(){
   let it;
-  try { it = await itemByPath(F.data()); }
+  try { it = DATA_ONLY ? await graph(`/drives/${DRIVE}/items/${DATA_ONLY.sysId}:/portal-data.json`) : await itemByPath(F.data()); }
   catch(e) {
     if (e.status !== 404) throw e;
     if (!can('manage')) throw new Error('The portal has not been set up yet. Ask a PDD Admin or Manager to sign in first.');
@@ -791,6 +803,7 @@ async function ensureProjectFolders(folder){
    ===================================================================== */
 let ME = null;
 const UI = { filledCats:{}, page:'dashboard', browsePath:null, searchQ:'', searchType:'all', searchScope:'all', content:null, reportTab:'monthly', open:{}, folderTab:{} };
+const dashOnly = () => !!ME && ME.role === 'Top Mgmt';
 const can = p => !!ME && (PERMS[ME.role] || []).includes(p);
 const proj = id => S.projects.find(p => p.id === id);
 const projName = id => (proj(id) || {}).name || '';
@@ -866,6 +879,7 @@ window.addEventListener('popstate', () => {
 });
 function showPage(name, fromHistory){
   if (name === 'admin' && !can('admin')) name = 'dashboard';
+  if (dashOnly()) name = 'dashboard';
   UI.page = name;
   if (!fromHistory) pushLoc();
   document.querySelectorAll('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.page === name));
@@ -875,6 +889,7 @@ function showPage(name, fromHistory){
 function render(){
   if (!ME || !S) return;
   $('#nav-admin').style.display = can('admin') ? '' : 'none';
+  document.querySelectorAll('.nav-link').forEach(a => { if (a.id !== 'nav-admin') a.style.display = dashOnly() && a.dataset.page !== 'dashboard' ? 'none' : ''; });
   const a = document.activeElement, id = a && a.id, pos = a && a.selectionStart;
   PAGES[UI.page]();
   if (id) { const el = document.getElementById(id); if (el && el !== a) { el.focus(); try { el.setSelectionRange(pos, pos); } catch(e){} } }
@@ -1086,7 +1101,7 @@ PAGES.dashboard = function(){
       <div class="btn-row">
         ${can('edit') ? `<button class="link-btn" data-act="add-note" data-id="${p.id}">Add Team Note / Status</button><button class="link-btn" data-act="edit-project" data-id="${p.id}">Edit</button>`
                       : (p.notes||[]).length ? `<button class="link-btn" data-act="add-note" data-id="${p.id}">View Notes</button>` : ''}
-        <button class="link-btn" data-act="open-folder" data-id="${p.id}">Open Folder</button>
+        ${dashOnly() ? '' : `<button class="link-btn" data-act="open-folder" data-id="${p.id}">Open Folder</button>`}
         ${can('manage') ? `<button class="link-btn red" data-act="del-project" data-id="${p.id}" title="Remove project">✕</button>` : ''}
       </div></div>`;
   };
@@ -1110,7 +1125,7 @@ PAGES.dashboard = function(){
     <div class="proj-grid">${P.map(p => `<div id="proj-${p.id}">${card(p)}</div>`).join('')}</div>
     <div class="section-label" style="margin-top:34px">Recent activity</div>
     <div class="kpi-section"><div class="table-wrap"><table>
-      ${S.log.slice(0,8).map(l => `<tr><td style="white-space:nowrap;width:190px" class="muted">${fmtDT(l.at)}</td><td style="width:200px"><b>${esc(l.by)}</b></td><td>${esc(l.action)}</td></tr>`).join('')
+      ${S.log.filter(l => !dashOnly() || !/^(Uploaded|Deleted (?!project)|Renamed|Created folder|Added report period)/.test(l.action)).slice(0,8).map(l => `<tr><td style="white-space:nowrap;width:190px" class="muted">${fmtDT(l.at)}</td><td style="width:200px"><b>${esc(l.by)}</b></td><td>${esc(l.action)}</td></tr>`).join('')
         || '<tr><td class="muted">No activity yet.</td></tr>'}
     </table></div></div>`;
 };
@@ -1765,6 +1780,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   if (el.dataset.act === 'browse' && e.target.closest('[data-stop]')) return;   // clicks on row buttons
   const fn = ACT[el.dataset.act]; if (!fn || !ME) return;
+  if (dashOnly() && /^(browse|open-folder|kpi-evidence|upload-to|dl|dl-folder|new-folder)$/.test(el.dataset.act)) return;
   e.preventDefault();
   Promise.resolve(fn(el.dataset, el)).catch(err => { console.error(err); toast(err.message, 'err', 6000); });
 });
